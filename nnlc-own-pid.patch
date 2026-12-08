@@ -1,0 +1,32 @@
+From 50f98e749 Mon Sep 17 00:00:00 2001
+From: Andrei Tanas <5031276+andreitanas@users.noreply.github.com>
+Subject: [PATCH] NNLC: keep own PID in torque extension (backport of sunnypilot #2125)
+
+NNLC was running its error through the base torque controller's PID, whose low
+speed KP (65 at 2 m/s) stacked on NNLC's own low speed factor, so a ~1 degree
+error requested full torque and the wheel ping-ponged below ~30 mph.
+Backport of upstream commit 50f98e749; drop once release-tizi includes it.
+---
+diff --git a/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext.py b/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext.py
+--- a/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext.py
++++ b/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext.py
+@@ -18,7 +18,6 @@ class LatControlTorqueExt(NeuralNetworkLateralControl, LatControlTorqueExtOverri
+              desired_lateral_accel, actual_lateral_accel, lateral_accel_deadzone, gravity_adjusted_lateral_accel,
+              desired_curvature, actual_curvature, steer_limited_by_safety, output_torque):
+     self._ff = ff
+-    self._pid = pid
+     self._pid_log = pid_log
+     self._setpoint = setpoint
+     self._measurement = measurement
+diff --git a/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext_base.py b/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext_base.py
+--- a/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext_base.py
++++ b/sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext_base.py
+@@ -61,7 +61,7 @@ class LatControlTorqueExtBase:
+     self.torque_params = lac_torque.torque_params
+ 
+     self._ff = 0.0
+-    self._pid = PIDController(KP, KI)
++    self._pid = PIDController(KP, KI, pos_limit=lac_torque.steer_max, neg_limit=-lac_torque.steer_max, rate=1 / lac_torque.dt)
+     self._pid_log = None
+     self._setpoint = 0.0
+     self._measurement = 0.0

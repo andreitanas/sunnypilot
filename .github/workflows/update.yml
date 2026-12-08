@@ -99,6 +99,17 @@ jobs:
           git show --stat --format='%h %s' HEAD
           sha256sum panda/board/obj/panda_h7.bin.signed
 
+      - name: Backport the NNLC low speed ping-pong fix (sunnypilot#2125) until the release has it
+        if: steps.check.outputs.build == 'true'
+        working-directory: sp
+        run: |
+          if grep -q '^    self._pid = pid$' sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext.py; then
+            git am --3way ../ci/nnlc-own-pid.patch
+            ~/fw/bin/python -m py_compile sunnypilot/selfdrive/controls/lib/latcontrol_torque_ext*.py
+          else
+            echo "release already has the NNLC PID fix, skipping the backport"
+          fi
+
       - name: Push
         if: steps.check.outputs.build == 'true' && inputs.dry_run != true
         working-directory: sp
