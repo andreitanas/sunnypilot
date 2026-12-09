@@ -21,6 +21,15 @@ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.model import NNTorqueModel
 LOW_SPEED_X = [0, 10, 20, 30]
 LOW_SPEED_Y = [12, 3, 1, 0]
 
+# 2020-22 Outback/Legacy: NNLC's steep near-center friction response drives a ~1.2-1.4 Hz steering limit cycle through
+# the EPS torque rate limit (steady at 30-45 mph, in bursts on the highway). Soften the lat accel error part of the
+# friction input (scale plus a small deadzone). Same at all speeds for now; the breakpoints allow a per-speed schedule.
+# Chosen by replaying logged drives through a closed-loop sim (see andreitanas/sunnypilot).
+SUBARU_CALM_CARS = ("SUBARU_OUTBACK", "SUBARU_LEGACY")
+SUBARU_CALM_BP = [20.1, 24.6]           # m/s, 45 / 55 mph
+SUBARU_CALM_FRICTION = [0.3, 0.3]       # scale on the lat accel error part of the friction input
+SUBARU_CALM_DEADZONE = [0.05, 0.05]     # m/s^2, deadzone on that scaled error
+
 
 # At a given roll, if pitch magnitude increases, the
 # gravitational acceleration component starts pointing
@@ -42,6 +51,9 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
     # of lat accel and roll
     # Past value is computed using previous desired lat accel and observed roll
     self.model = NNTorqueModel(CP_SP.neuralNetworkLateralControl.model.path)
+
+    self.subaru_calm = CP.carFingerprint in SUBARU_CALM_CARS
+    self._v_ego = 0.0
 
     self.pitch = FirstOrderFilter(0.0, 0.5, 0.01)
     self.pitch_last = 0.0
@@ -69,6 +81,16 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
 
     self._pid.set_limits(self.lac_torque.steer_max, -self.lac_torque.steer_max)
 
+  def update_friction_input(self, val_1, val_2):
+    value = super().update_friction_input(val_1, val_2)
+    if self.subaru_calm:
+      error = val_1 - val_2
+      scaled = float(np.interp(self._v_ego, SUBARU_CALM_BP, SUBARU_CALM_FRICTION)) * error
+      deadzone = float(np.interp(self._v_ego, SUBARU_CALM_BP, SUBARU_CALM_DEADZONE))
+      scaled = sign(scaled) * max(abs(scaled) - deadzone, 0.0)
+      value += self.lat_accel_friction_factor * (scaled - error)
+    return value
+
   def update_lateral_lag(self, lag):
     super().update_lateral_lag(lag)
     self.nn_future_times = [t + self.desired_lat_jerk_time for t in self.future_times]
@@ -95,6 +117,7 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
     if not self._nnlc_enabled:
       return
 
+    self._v_ego = CS.vEgo
     self.update_feedforward_torque_space(CS)
 
     low_speed_factor = float(np.interp(CS.vEgo, LOW_SPEED_X, LOW_SPEED_Y)) ** 2
