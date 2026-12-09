@@ -42,10 +42,13 @@ jobs:
         id: check
         run: |
           upstream=$(git ls-remote "https://github.com/$UPSTREAM.git" "refs/heads/$RELEASE_BRANCH" | cut -f1)
-          base=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TARGET_BRANCH" --jq '.parents[0].sha' 2>/dev/null || true)
-          echo "latest $RELEASE_BRANCH: $upstream, $TARGET_BRANCH is based on: ${base:-nothing}"
+          # "ahead" = our branch is the latest release plus our commits (however many patches there are).
+          # Anything else (diverged = new release, or the compare failing) rebuilds. Rebuilding without a reason would
+          # force-push an identical build under a new commit id, which devices announce as an update.
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$upstream...$TARGET_BRANCH" --jq .status 2>/dev/null || true)
+          echo "latest $RELEASE_BRANCH: $upstream, $TARGET_BRANCH vs it: ${status:-unknown}"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
-          if [ "$upstream" = "$base" ] && [ "${{ inputs.force }}" != "true" ]; then
+          if [ "$status" = "ahead" ] && [ "${{ inputs.force }}" != "true" ]; then
             echo "up to date"
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
