@@ -1,0 +1,81 @@
+From 870c4143740347c97d02d87ae5d3f57cafa3f4ee Mon Sep 17 00:00:00 2001
+From: Andrei Tanas <5031276+andreitanas@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:43:28 -0800
+Subject: [PATCH] NNLC: calm the 1.4 Hz Outback/Legacy steering wobble below 45
+ mph
+
+Below ~45 mph NNLC's near-center friction response (about 1.9 torque per m/s^2 of
+lat accel error) and kp 1.0 drive a ~1.4 Hz limit cycle through the EPS torque rate
+limit. For SUBARU_OUTBACK/SUBARU_LEGACY, drop the error part of the friction input
+and halve kp there, fading back to stock by 55 mph. In a closed-loop sim calibrated
+to logged wobbles this removed the oscillation and improved curve tracking.
+---
+ .../selfdrive/controls/lib/nnlc/nnlc.py       | 25 ++++++++++++++++++-
+ 1 file changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py b/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
+index 1738a11e49..f0ad13ba5f 100644
+--- a/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
++++ b/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
+@@ -14,13 +14,22 @@ from opendbc.sunnypilot.car.lateral_ext import get_friction as get_friction_in_t
+ from openpilot.common.filter_simple import FirstOrderFilter
+ from openpilot.common.params import Params
+ from openpilot.selfdrive.modeld.constants import ModelConstants
+-from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_base import LatControlTorqueExtBase, sign
++from openpilot.common.pid import PIDController
++from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_base import KI, KP, LatControlTorqueExtBase, sign
+ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import MOCK_MODEL_PATH
+ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.model import NNTorqueModel
+ 
+ LOW_SPEED_X = [0, 10, 20, 30]
+ LOW_SPEED_Y = [12, 3, 1, 0]
+ 
++# 2020-22 Outback/Legacy: below ~45 mph the near-center friction response plus kp 1.0 drives a ~1.4 Hz steering
++# limit cycle through the EPS torque rate limit. Drop the error part of the friction input and halve kp there,
++# fading back to stock by ~55 mph. Tuned in closed-loop sim against logged wobbles (see andreitanas/sunnypilot).
++SUBARU_CALM_CARS = ("SUBARU_OUTBACK", "SUBARU_LEGACY")
++SUBARU_CALM_BP = [20.1, 24.6]          # m/s, 45 -> 55 mph
++SUBARU_CALM_KP = [KP / 2, KP]
++SUBARU_CALM_FRICTION = [0.0, 1.0]      # scale on the lat accel error part of the friction input
++
+ 
+ # At a given roll, if pitch magnitude increases, the
+ # gravitational acceleration component starts pointing
+@@ -43,6 +52,12 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
+     # Past value is computed using previous desired lat accel and observed roll
+     self.model = NNTorqueModel(CP_SP.neuralNetworkLateralControl.model.path)
+ 
++    self.subaru_calm = CP.carFingerprint in SUBARU_CALM_CARS
++    self._v_ego = 0.0
++    if self.subaru_calm:
++      self._pid = PIDController([SUBARU_CALM_BP, SUBARU_CALM_KP], KI, pos_limit=lac_torque.steer_max, neg_limit=-lac_torque.steer_max,
++                                rate=1 / lac_torque.dt)
++
+     self.pitch = FirstOrderFilter(0.0, 0.5, 0.01)
+     self.pitch_last = 0.0
+ 
+@@ -69,6 +84,13 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
+ 
+     self._pid.set_limits(self.lac_torque.steer_max, -self.lac_torque.steer_max)
+ 
++  def update_friction_input(self, val_1, val_2):
++    value = super().update_friction_input(val_1, val_2)
++    if self.subaru_calm:
++      scale = float(np.interp(self._v_ego, SUBARU_CALM_BP, SUBARU_CALM_FRICTION))
++      value -= (1.0 - scale) * self.lat_accel_friction_factor * (val_1 - val_2)
++    return value
++
+   def update_lateral_lag(self, lag):
+     super().update_lateral_lag(lag)
+     self.nn_future_times = [t + self.desired_lat_jerk_time for t in self.future_times]
+@@ -95,6 +117,7 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
+     if not self._nnlc_enabled:
+       return
+ 
++    self._v_ego = CS.vEgo
+     self.update_feedforward_torque_space(CS)
+ 
+     low_speed_factor = float(np.interp(CS.vEgo, LOW_SPEED_X, LOW_SPEED_Y)) ** 2
+-- 
+2.33.0
+

@@ -110,6 +110,13 @@ jobs:
             echo "release already has the NNLC PID fix, skipping the backport"
           fi
 
+      - name: Calm the NNLC steering wobble on Outback/Legacy below 45 mph
+        if: steps.check.outputs.build == 'true'
+        working-directory: sp
+        run: |
+          git am --3way ../ci/subaru-nnlc-calm.patch
+          ~/fw/bin/python -m py_compile sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
+
       - name: Push
         if: steps.check.outputs.build == 'true' && inputs.dry_run != true
         working-directory: sp
