@@ -110,7 +110,7 @@ jobs:
             echo "release already has the NNLC PID fix, skipping the backport"
           fi
 
-      - name: Calm the NNLC steering wobble on Outback/Legacy below 45 mph
+      - name: Soften the NNLC friction response on Outback/Legacy below 45 mph (steering wobble)
         if: steps.check.outputs.build == 'true'
         working-directory: sp
         run: |

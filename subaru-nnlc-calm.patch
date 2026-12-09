@@ -1,68 +1,64 @@
-From 870c4143740347c97d02d87ae5d3f57cafa3f4ee Mon Sep 17 00:00:00 2001
+From cd3d64fab53a67f8570d920ba25f7bcd06e5e021 Mon Sep 17 00:00:00 2001
 From: Andrei Tanas <5031276+andreitanas@users.noreply.github.com>
-Date: Tue, 8 Dec 2026 19:43:28 -0800
-Subject: [PATCH] NNLC: calm the 1.4 Hz Outback/Legacy steering wobble below 45
+Date: Wed, 9 Dec 2026 09:22:20 -0800
+Subject: [PATCH] NNLC: soften the friction response on Outback/Legacy below 45
  mph
 
 Below ~45 mph NNLC's near-center friction response (about 1.9 torque per m/s^2 of
-lat accel error) and kp 1.0 drive a ~1.4 Hz limit cycle through the EPS torque rate
-limit. For SUBARU_OUTBACK/SUBARU_LEGACY, drop the error part of the friction input
-and halve kp there, fading back to stock by 55 mph. In a closed-loop sim calibrated
-to logged wobbles this removed the oscillation and improved curve tracking.
+lat accel error) drives a ~1.4 Hz limit cycle through the EPS torque rate limit.
+For SUBARU_OUTBACK/SUBARU_LEGACY, scale the lat accel error part of the friction
+input to 0.3 with a 0.05 m/s^2 deadzone there, fading back to stock by 55 mph; kp
+stays stock.
+
+Replacing the earlier kp 0.5 / friction-off version, which removed the wobble on the
+road but doubled curve tracking error. Replaying logged drives through a closed-loop
+sim, this keeps nearly all of the wobble reduction and about half of the tracking.
 ---
- .../selfdrive/controls/lib/nnlc/nnlc.py       | 25 ++++++++++++++++++-
- 1 file changed, 24 insertions(+), 1 deletion(-)
+ .../selfdrive/controls/lib/nnlc/nnlc.py       | 23 +++++++++++++++++++
+ 1 file changed, 23 insertions(+)
 
 diff --git a/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py b/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
-index 1738a11e49..f0ad13ba5f 100644
+index 1738a11e49..49cc55af5c 100644
 --- a/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
 +++ b/sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
-@@ -14,13 +14,22 @@ from opendbc.sunnypilot.car.lateral_ext import get_friction as get_friction_in_t
- from openpilot.common.filter_simple import FirstOrderFilter
- from openpilot.common.params import Params
- from openpilot.selfdrive.modeld.constants import ModelConstants
--from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_base import LatControlTorqueExtBase, sign
-+from openpilot.common.pid import PIDController
-+from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_ext_base import KI, KP, LatControlTorqueExtBase, sign
- from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.helpers import MOCK_MODEL_PATH
- from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.model import NNTorqueModel
- 
+@@ -21,6 +21,15 @@ from openpilot.sunnypilot.selfdrive.controls.lib.nnlc.model import NNTorqueModel
  LOW_SPEED_X = [0, 10, 20, 30]
  LOW_SPEED_Y = [12, 3, 1, 0]
  
-+# 2020-22 Outback/Legacy: below ~45 mph the near-center friction response plus kp 1.0 drives a ~1.4 Hz steering
-+# limit cycle through the EPS torque rate limit. Drop the error part of the friction input and halve kp there,
-+# fading back to stock by ~55 mph. Tuned in closed-loop sim against logged wobbles (see andreitanas/sunnypilot).
++# 2020-22 Outback/Legacy: below ~45 mph NNLC's steep near-center friction response drives a ~1.4 Hz steering limit cycle
++# through the EPS torque rate limit. Soften the lat accel error part of the friction input there (scale plus a small
++# deadzone), fading back to stock by ~55 mph. Chosen by replaying logged drives through a closed-loop sim
++# (see andreitanas/sunnypilot): about a quarter of the stock rate-limit chatter, curve tracking close to stock.
 +SUBARU_CALM_CARS = ("SUBARU_OUTBACK", "SUBARU_LEGACY")
-+SUBARU_CALM_BP = [20.1, 24.6]          # m/s, 45 -> 55 mph
-+SUBARU_CALM_KP = [KP / 2, KP]
-+SUBARU_CALM_FRICTION = [0.0, 1.0]      # scale on the lat accel error part of the friction input
++SUBARU_CALM_BP = [20.1, 24.6]           # m/s, 45 -> 55 mph
++SUBARU_CALM_FRICTION = [0.3, 1.0]       # scale on the lat accel error part of the friction input
++SUBARU_CALM_DEADZONE = [0.05, 0.0]      # m/s^2, deadzone on that scaled error
 +
  
  # At a given roll, if pitch magnitude increases, the
  # gravitational acceleration component starts pointing
-@@ -43,6 +52,12 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
+@@ -43,6 +52,9 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
      # Past value is computed using previous desired lat accel and observed roll
      self.model = NNTorqueModel(CP_SP.neuralNetworkLateralControl.model.path)
  
 +    self.subaru_calm = CP.carFingerprint in SUBARU_CALM_CARS
 +    self._v_ego = 0.0
-+    if self.subaru_calm:
-+      self._pid = PIDController([SUBARU_CALM_BP, SUBARU_CALM_KP], KI, pos_limit=lac_torque.steer_max, neg_limit=-lac_torque.steer_max,
-+                                rate=1 / lac_torque.dt)
 +
      self.pitch = FirstOrderFilter(0.0, 0.5, 0.01)
      self.pitch_last = 0.0
  
-@@ -69,6 +84,13 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
+@@ -69,6 +81,16 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
  
      self._pid.set_limits(self.lac_torque.steer_max, -self.lac_torque.steer_max)
  
 +  def update_friction_input(self, val_1, val_2):
 +    value = super().update_friction_input(val_1, val_2)
 +    if self.subaru_calm:
-+      scale = float(np.interp(self._v_ego, SUBARU_CALM_BP, SUBARU_CALM_FRICTION))
-+      value -= (1.0 - scale) * self.lat_accel_friction_factor * (val_1 - val_2)
++      error = val_1 - val_2
++      scaled = float(np.interp(self._v_ego, SUBARU_CALM_BP, SUBARU_CALM_FRICTION)) * error
++      deadzone = float(np.interp(self._v_ego, SUBARU_CALM_BP, SUBARU_CALM_DEADZONE))
++      scaled = sign(scaled) * max(abs(scaled) - deadzone, 0.0)
++      value += self.lat_accel_friction_factor * (scaled - error)
 +    return value
 +
    def update_lateral_lag(self, lag):
