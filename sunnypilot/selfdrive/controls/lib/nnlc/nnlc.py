@@ -29,6 +29,10 @@ SUBARU_CALM_CARS = ("SUBARU_OUTBACK", "SUBARU_LEGACY")
 SUBARU_CALM_BP = [20.1, 24.6]           # m/s, 45 / 55 mph
 SUBARU_CALM_FRICTION = [0.3, 0.3]       # scale on the lat accel error part of the friction input
 SUBARU_CALM_DEADZONE = [0.05, 0.05]     # m/s^2, deadzone on that scaled error
+# These cars turn 5-15% more than desired through curves, and with the softened friction response the stock integrator
+# (ki 0.3) is too slow to take it out within a curve, so the car drifts toward the inside line. A faster integrator
+# removes it in the replay sim without bringing the wobble back (it acts below the ~1.3 Hz limit cycle).
+SUBARU_CALM_KI = 1.0
 
 
 # At a given roll, if pitch magnitude increases, the
@@ -53,6 +57,8 @@ class NeuralNetworkLateralControl(LatControlTorqueExtBase):
     self.model = NNTorqueModel(CP_SP.neuralNetworkLateralControl.model.path)
 
     self.subaru_calm = CP.carFingerprint in SUBARU_CALM_CARS
+    if self.subaru_calm:
+      self._pid._k_i = [[0], [SUBARU_CALM_KI]]
     self._v_ego = 0.0
 
     self.pitch = FirstOrderFilter(0.0, 0.5, 0.01)
