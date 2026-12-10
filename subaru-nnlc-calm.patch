@@ -1,18 +1,20 @@
 From cd3d64fab53a67f8570d920ba25f7bcd06e5e021 Mon Sep 17 00:00:00 2001
 From: Andrei Tanas <5031276+andreitanas@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 09:22:20 -0800
-Subject: [PATCH] NNLC: soften the friction response on Outback/Legacy below 45
- mph
+Subject: [PATCH] NNLC: soften the friction response on Outback/Legacy at all
+ speeds
 
-Below ~45 mph NNLC's near-center friction response (about 1.9 torque per m/s^2 of
-lat accel error) drives a ~1.4 Hz limit cycle through the EPS torque rate limit.
-For SUBARU_OUTBACK/SUBARU_LEGACY, scale the lat accel error part of the friction
-input to 0.3 with a 0.05 m/s^2 deadzone there, fading back to stock by 55 mph; kp
-stays stock.
+NNLC's near-center friction response (about 1.9 torque per m/s^2 of lat accel
+error) drives a ~1.2-1.4 Hz steering limit cycle through the EPS torque rate
+limit: continuously at 30-45 mph, and in bursts on the highway once the wheel
+breaks loose from its near-center stiction. For SUBARU_OUTBACK/SUBARU_LEGACY,
+scale the lat accel error part of the friction input to 0.3 with a 0.05 m/s^2
+deadzone at all speeds; kp stays stock.
 
-Replacing the earlier kp 0.5 / friction-off version, which removed the wobble on the
-road but doubled curve tracking error. Replaying logged drives through a closed-loop
-sim, this keeps nearly all of the wobble reduction and about half of the tracking.
+Replaying logged highway drives through a closed-loop sim, this is the mildest
+tune tried that stays stable with the wheel loose (stock, half friction, and
+steering-rate damping all keep cycling), at the cost of looser steady tracking.
+
 ---
  .../selfdrive/controls/lib/nnlc/nnlc.py       | 23 +++++++++++++++++++
  1 file changed, 23 insertions(+)
@@ -25,14 +27,14 @@ index 1738a11e49..49cc55af5c 100644
  LOW_SPEED_X = [0, 10, 20, 30]
  LOW_SPEED_Y = [12, 3, 1, 0]
  
-+# 2020-22 Outback/Legacy: below ~45 mph NNLC's steep near-center friction response drives a ~1.4 Hz steering limit cycle
-+# through the EPS torque rate limit. Soften the lat accel error part of the friction input there (scale plus a small
-+# deadzone), fading back to stock by ~55 mph. Chosen by replaying logged drives through a closed-loop sim
-+# (see andreitanas/sunnypilot): about a quarter of the stock rate-limit chatter, curve tracking close to stock.
++# 2020-22 Outback/Legacy: NNLC's steep near-center friction response drives a ~1.2-1.4 Hz steering limit cycle through
++# the EPS torque rate limit (steady at 30-45 mph, in bursts on the highway). Soften the lat accel error part of the
++# friction input (scale plus a small deadzone). Same at all speeds for now; the breakpoints allow a per-speed schedule.
++# Chosen by replaying logged drives through a closed-loop sim (see andreitanas/sunnypilot).
 +SUBARU_CALM_CARS = ("SUBARU_OUTBACK", "SUBARU_LEGACY")
-+SUBARU_CALM_BP = [20.1, 24.6]           # m/s, 45 -> 55 mph
-+SUBARU_CALM_FRICTION = [0.3, 1.0]       # scale on the lat accel error part of the friction input
-+SUBARU_CALM_DEADZONE = [0.05, 0.0]      # m/s^2, deadzone on that scaled error
++SUBARU_CALM_BP = [20.1, 24.6]           # m/s, 45 / 55 mph
++SUBARU_CALM_FRICTION = [0.3, 0.3]       # scale on the lat accel error part of the friction input
++SUBARU_CALM_DEADZONE = [0.05, 0.05]     # m/s^2, deadzone on that scaled error
 +
  
  # At a given roll, if pitch magnitude increases, the
