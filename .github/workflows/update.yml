@@ -127,6 +127,13 @@ jobs:
           git am --3way ../ci/subaru-nnlc-ki.patch
           ~/fw/bin/python -m py_compile sunnypilot/selfdrive/controls/lib/nnlc/nnlc.py
 
+      - name: Aim slightly less curvature than the model on Outback/Legacy (cutting inside on curves)
+        if: steps.check.outputs.build == 'true'
+        working-directory: sp
+        run: |
+          git am --3way ../ci/subaru-curvature-scale.patch
+          ~/fw/bin/python -m py_compile selfdrive/controls/controlsd.py
+
       - name: Push
         if: steps.check.outputs.build == 'true' && inputs.dry_run != true
         working-directory: sp
