@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import numpy as np
 from numbers import Number
 
 from cereal import car, log
@@ -21,6 +22,14 @@ from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.sunnypilot.selfdrive.controls.controlsd_ext import ControlsExt
+
+# 2020-22 Outback/Legacy: with the models' curvature followed as-is the car settles 0.3-0.7 m toward the inside of
+# curves (the models only pull back toward lane center weakly, ~0.3 m/s^2 per m). Aiming a little less curvature
+# than the model asks shifts that balance outward; it's a fixed scale, so it can't make the lane position weave.
+# Above ~22 mph only, so low-speed turns are untouched. Chosen by replaying logged drives (see andreitanas/sunnypilot).
+SUBARU_CURV_CARS = ("SUBARU_OUTBACK", "SUBARU_LEGACY")
+SUBARU_CURV_BP = [7.0, 10.0]      # m/s
+SUBARU_CURV_SCALE = [1.0, 0.85]
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -139,6 +148,8 @@ class Controls(ControlsExt):
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
+      if CC.latActive and self.CP.carFingerprint in SUBARU_CURV_CARS:
+        new_desired_curvature *= float(np.interp(CS.vEgo, SUBARU_CURV_BP, SUBARU_CURV_SCALE))
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
